@@ -1,0 +1,25 @@
+{
+  "name": "DUMP RUN \u2014 Don't Get Caught!",
+  "short_name": "DUMP RUN",
+  "description": "A sneaky retro arcade game at the town dump.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#17251c",
+  "theme_color": "#17251c",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

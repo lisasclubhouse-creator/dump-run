@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#17251c">
+<meta name="description" content="DUMP RUN — a sneaky retro arcade game at the town dump.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>DUMP RUN — Don't Get Caught!</title>
+<style>
+:root{color-scheme:dark;--bg:#17251c;--panel:#263b2b;--line:#82956a;--cream:#f1edcf}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--cream);font-family:ui-monospace,Consolas,monospace}
+body{display:flex;justify-content:center;padding:10px 10px calc(12px + env(safe-area-inset-bottom))}
+#app{width:min(100%,470px);display:flex;flex-direction:column;gap:10px}
+header{display:flex;justify-content:space-between;gap:8px;font-size:11px;font-weight:900;letter-spacing:1px}
+header span:last-child{color:#86c36b}
+.hud{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.stat{background:var(--panel);border:1px solid #627c50;border-radius:7px;text-align:center;padding:7px 2px}
+.stat small{font-size:9px;display:block;color:#b6c99d}.stat strong{font-size:19px}
+.frame{position:relative;background:#18251c;border:3px solid #667c51;border-radius:9px;overflow:hidden}
+canvas{width:100%;height:auto;display:block;image-rendering:pixelated;touch-action:none}
+.overlay{position:absolute;inset:0;background:#101b16ed;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:20px}
+.overlay h1{font-size:clamp(32px,9vw,48px);line-height:1;margin:0;color:#ffdf52;text-shadow:3px 3px #a33}
+.overlay h2{font-size:18px;margin:9px 0 20px;color:white}
+.overlay p{font-size:12px;line-height:1.8;color:#e5efcf}
+button{background:#354c38;color:white;border:2px solid var(--line);border-radius:9px;font-weight:900;touch-action:none;font-family:inherit}
+button:active{background:#788d4d;transform:scale(.97)}
+.start{width:100%;max-width:300px;padding:15px;background:#a7462d;border-color:#e7c16b}
+.controls{display:flex;align-items:stretch;justify-content:space-between;gap:12px}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:48px 48px;gap:5px}
+.pad button{font-size:20px}
+.actions{display:flex;flex-direction:column;gap:7px;flex:1}
+#action{flex:1;background:#a7462d;border-color:#e7c16b;font-size:13px}
+#hint{font-size:10px;text-align:center;color:#b9c99e;line-height:1.4}
+#message{text-align:center;color:#ffdf52;font-weight:900;font-size:12px;min-height:17px}
+#restart{padding:12px;width:100%}
+footer{text-align:center;color:#9eae8a;font-size:10px;line-height:1.5}
+@media(min-height:850px){#app{gap:12px}.pad{grid-template-columns:repeat(3,60px);grid-template-rows:54px 54px}}
+</style>
+</head>
+<body>
+<main id="app">
+<header><span>TURNER MUNICIPAL DUMP</span><span>ARCADE '87</span></header>
+<section class="hud">
+ <div class="stat"><small>SCORE</small><strong id="score">0</strong></div>
+ <div class="stat"><small>STRIKES</small><strong id="strikes">0/3</strong></div>
+ <div class="stat"><small>LEVEL</small><strong id="level">1</strong></div>
+ <div class="stat"><small>DELIVERIES</small><strong id="deliveries">0</strong></div>
+</section>
+<div class="frame">
+ <canvas id="game" width="360" height="520" aria-label="Top-down dump sneaking game"></canvas>
+ <div class="overlay" id="overlay">
+  <h1>DUMP RUN</h1><h2>DON'T GET CAUGHT!</h2>
+  <p>THE TOWN DUMP IS WATCHING.<br>Grab a load. Find your forbidden spot.<br>Watch the attendants and their eyesight!<br><br>THREE STRIKES = YOU'RE OUT.</p>
+  <button class="start" id="start">START SNEAKING</button>
+  <p>ARROWS TO MOVE • GRAB / DUMP TO INTERACT</p>
+ </div>
+</div>
+<section class="controls">
+ <div class="pad">
+  <span></span><button data-dir="up" aria-label="Move up">▲</button><span></span>
+  <button data-dir="left" aria-label="Move left">◀</button><button data-dir="down" aria-label="Move down">▼</button><button data-dir="right" aria-label="Move right">▶</button>
+ </div>
+ <div class="actions">
+  <button id="action">GRAB TRASH</button>
+  <div id="hint">Find the trash pile!</div>
+ </div>
+</section>
+<div id="message" aria-live="polite">Don't let them catch you!</div>
+<button id="restart">RESTART GAME</button>
+<footer>Move with the arrows. Tap GRAB TRASH / DUMP when you're close enough.<br>Tip: avoid the guards' yellow sight cones while carrying a load.</footer>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),canvas=$('game'),ctx=canvas.getContext('2d');
+const W=360,H=520;let running=false,score=0,strikes=0,level=1,deliveries=0,carrying=false;
+let player={x:42,y:465},guards=[],tick=0,last=0,raf=0,held={},spotIndex=0;
+const pile={x:43,y:420};
+const spots=[
+ {x:305,y:90,name:'OLD TIRE PILE',color:'#a6a28b'},
+ {x:310,y:420,name:'BRUSH PILE',color:'#b5a45e'},
+ {x:55,y:90,name:'APPLIANCE CORNER',color:'#7da5a0'},
+ {x:180,y:255,name:'SCRAP HEAP',color:'#b18b58'},
+ {x:305,y:255,name:'SECRET SHED',color:'#a58dba'}
+];
+const obstacles=[
+ {x:105,y:62,w:88,h:54,type:'building',name:'OFFICE'},
+ {x:230,y:65,w:70,h:43,type:'bin'},
+ {x:16,y:175,w:75,h:45,type:'bin'},
+ {x:118,y:177,w:60,h:44,type:'stack'},
+ {x:230,y:175,w:80,h:48,type:'stack'},
+ {x:105,y:345,w:75,h:43,type:'bin'},
+ {x:230,y:345,w:70,h:48,type:'building',name:'SHED'}
+];
+function rect(x,y,w,h,col){ctx.fillStyle=col;ctx.fillRect(x,y,w,h)}
+function label(t,x,y,size=8,col='#fff',align='center'){ctx.fillStyle=col;ctx.font=`bold ${size}px monospace`;ctx.textAlign=align;ctx.fillText(t,x,y)}
+function circle(x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function target(){return spots[spotIndex%spots.length]}
+function blocked(x,y){if(x<12||x>348||y<35||y>505)return true;return obstacles.some(o=>x>o.x-11&&x<o.x+o.w+11&&y>o.y-11&&y<o.y+o.h+11)}
+function makeGuards(){guards=[
+ {x:205,y:115,axis:'x',base:205,range:55,speed:25,dir:1,phase:0,name:'DUMP BOSS'},
+ {x:78,y:275,axis:'y',base:275,range:80,speed:34,dir:1,phase:1.5,name:'RECYCLING LADY'},
+ {x:280,y:475,axis:'x',base:280,range:42,speed:24,dir:-1,phase:3,name:'OLD TIMER'}
+]}
+function drawGround(){
+ rect(0,0,W,H,'#66794b');
+ for(let y=0;y<H;y+=24)for(let x=0;x<W;x+=27){if((x/27+y/24)%3===0)rect(x+4,y+5,3,3,'#78865a');if((x/27+y/24)%4===0)rect(x+15,y+15,4,2,'#526c43')}
+ rect(8,35,344,475,'#747052');rect(13,40,334,465,'#837d59');rect(15,115,330,12,'#9a916b');rect(170,42,12,454,'#9a916b');
+ for(let x=10;x<350;x+=12){rect(x,34,3,7,'#d0c49b');rect(x,504,3,7,'#d0c49b')}
+ for(let y=42;y<505;y+=12){rect(8,y,6,3,'#d0c49b');rect(346,y,6,3,'#d0c49b')}
+ rect(150,494,62,12,'#d6bd72');label('GATE',181,489,8,'#fff0b6')
+}
+function drawObstacle(o){
+ if(o.type==='building'){rect(o.x,o.y,o.w,o.h,'#5b5141');rect(o.x+4,o.y+4,o.w-8,o.h-8,'#aa9067');rect(o.x+12,o.y+10,15,13,'#526d70');rect(o.x+o.w-23,o.y+10,13,13,'#526d70');rect(o.x+o.w/2-7,o.y+o.h-17,14,17,'#60422f');label(o.name,o.x+o.w/2,o.y-4,8,'#fff0b2')}
+ else if(o.type==='bin'){rect(o.x,o.y+7,o.w,o.h-7,'#315d57');rect(o.x-3,o.y+3,o.w+6,7,'#263e39');for(let i=0;i<3;i++)rect(o.x+10+i*18,o.y+14,3,o.h-18,'#73958a')}
+ else{rect(o.x,o.y,o.w,o.h,'#615342');for(let i=0;i<9;i++)rect(o.x+4+(i*17)%(o.w-8),o.y+5+(i*13)%(o.h-10),7,6,['#a58b66','#555d58','#b8a17b'][i%3])}
+}
+function drawSpot(s,active){ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle=active?'#ffdf52':'#c7b98b';ctx.lineWidth=2;ctx.strokeRect(s.x-24,s.y-22,48,44);ctx.restore();rect(s.x-19,s.y-13,38,26,s.color);rect(s.x-15,s.y-9,30,4,'#343a30');for(let i=0;i<3;i++)rect(s.x-14+i*12,s.y-2,7,12,'#33352e');label(active?'TARGET':'NO DUMP',s.x,s.y+34,7,active?'#ffe36b':'#f1d7a0')}
+function drawPile(){rect(pile.x-16,pile.y-9,32,19,'#755c42');rect(pile.x-12,pile.y-17,12,11,'#b78e54');rect(pile.x+1,pile.y-20,15,14,'#888c76');rect(pile.x-8,pile.y-24,15,8,'#b8a68a');label('YOUR LOAD',pile.x,pile.y+23,7,'#fff')}
+function guardSees(g,p){
+ const dx=p.x-g.x,dy=p.y-g.y,d=Math.hypot(dx,dy);if(d>108)return false;
+ const a=Math.atan2(g.axis==='y'?g.dir:0,g.axis==='x'?g.dir:0),b=Math.atan2(dy,dx),diff=Math.atan2(Math.sin(b-a),Math.cos(b-a));
+ return Math.abs(diff)<.7;
+}
+function drawGuard(g){
+ const angle=Math.atan2(g.axis==='y'?g.dir:0,g.axis==='x'?g.dir:0);
+ ctx.save();ctx.beginPath();ctx.moveTo(g.x,g.y);ctx.arc(g.x,g.y,108,angle-.7,angle+.7);ctx.closePath();ctx.fillStyle='#ffe66a24';ctx.fill();ctx.strokeStyle='#e6d66a55';ctx.stroke();ctx.restore();
+ circle(g.x,g.y+3,11,'#34342c');rect(g.x-8,g.y-10,16,19,'#c4a16e');rect(g.x-8,g.y-15,16,8,'#455c43');rect(g.x-10,g.y-18,20,5,'#c5b18a');rect(g.x-5,g.y-5,3,3,'#171717');rect(g.x+3,g.y-5,3,3,'#171717');rect(g.x-7,g.y+9,5,8,'#333b32');rect(g.x+3,g.y+9,5,8,'#333b32');label(g.name,g.x,g.y-24,7,'#fff2ba')
+}
+function drawPlayer(){circle(player.x,player.y+6,10,'#34342c');rect(player.x-7,player.y-10,14,20,carrying?'#b34b2c':'#416e9a');rect(player.x-7,player.y-15,14,8,'#dfb184');rect(player.x-9,player.y-18,18,5,'#3a3028');rect(player.x-4,player.y-5,3,3,'#171717');rect(player.x+2,player.y-5,3,3,'#171717');if(carrying){rect(player.x-8,player.y-29,16,12,'#ad916b');rect(player.x-5,player.y-26,10,5,'#72654e')}}
+function draw(){drawGround();obstacles.forEach(drawObstacle);spots.forEach((s,i)=>drawSpot(s,i===spotIndex));drawPile();guards.forEach(drawGuard);drawPlayer();rect(15,43,115,19,'#24352b');label('DUMP ZONE • KEEP OUT',72,56,8,'#f5e9ad');if(carrying){rect(223,43,122,19,'#24352b');label('CARGO: 1 LOAD',284,56,8,'#ffe36b')}}
+function say(t){$('message').textContent=t}
+function hud(){$('score').textContent=score;$('strikes').textContent=strikes+'/3';$('level').textContent=level;$('deliveries').textContent=deliveries}
+function finish(){running=false;cancelAnimationFrame(raf);$('overlay').style.display='flex';$('overlay').innerHTML=`<h1 style="color:#ff7777">BUSTED!</h1><h2>THREE STRIKES. GET OUT!</h2><p style="font-size:22px;color:#ffdf52">SCORE: ${score}</p><p>Deliveries completed: ${deliveries}<br>They know your face now.</p><button class="start" id="again">TRY AGAIN</button>`;$('again').addEventListener('click',start)}
+function caught(){strikes++;carrying=false;player={x:42,y:465};say(['HEY! WHAT ARE YOU DOING?','I SAW THAT!','YOU AGAIN?!'][Math.min(strikes-1,2)]);$('hint').textContent='They caught you! Try another route.';hud();if(strikes>=3)finish()}
+function action(){
+ if(!running)return;
+ if(!carrying&&dist(player,pile)<39){carrying=true;say('You grabbed a load. Sneak to the target!');$('hint').textContent='Find the highlighted forbidden spot.';$('action').textContent='DUMP TRASH'}
+ else if(carrying&&dist(player,target())<39){if(guards.some(g=>guardSees(g,player))){caught();return}carrying=false;deliveries++;score+=100+Math.max(0,50-strikes*15);spotIndex=(spotIndex+1)%spots.length;say('DELIVERY MADE! +100 POINTS. Next target!');$('hint').textContent='Return to the pickup pile for another load.';$('action').textContent='GRAB TRASH';if(deliveries%3===0){level++;say('LEVEL '+level+'! More eyes on you!')}hud()}
+ else if(!carrying)say('Get closer to the trash pile first.');else say('Get closer to the highlighted target!')
+}
+function move(dt){let dx=(held.right?1:0)-(held.left?1:0),dy=(held.down?1:0)-(held.up?1:0);if(dx||dy){let n=Math.hypot(dx,dy);dx/=n;dy/=n;let nx=player.x+dx*112*dt,ny=player.y+dy*112*dt;if(!blocked(nx,player.y))player.x=nx;if(!blocked(player.x,ny))player.y=ny}}
+function updateGuards(){guards.forEach(g=>{let v=tick*(.00055+level*.00008)*g.speed+g.phase,phase=Math.sin(v);if(g.axis==='x'){g.x=g.base+phase*g.range;g.dir=Math.cos(v)>=0?1:-1}else{g.y=g.base+phase*g.range;g.dir=Math.cos(v)>=0?1:-1}})}
+function start(){cancelAnimationFrame(raf);running=true;score=0;strikes=0;level=1;deliveries=0;carrying=false;spotIndex=0;tick=0;last=0;held={};player={x:42,y:465};makeGuards();hud();$('hint').textContent='Walk to the trash pile.';$('action').textContent='GRAB TRASH';$('overlay').style.display='none';say('Find the load. Avoid their eyes!');draw();raf=requestAnimationFrame(loop)}
+function loop(now){if(!running)return;let dt=Math.min(.035,(now-last)/1000||.016);last=now;tick+=dt*1000;move(dt);updateGuards();if(carrying&&guards.some(g=>guardSees(g,player))){caught();if(!running)return}draw();raf=requestAnimationFrame(loop)}
+$('start').addEventListener('click',start);$('action').addEventListener('click',action);$('restart').addEventListener('click',start);
+document.querySelectorAll('[data-dir]').forEach(b=>{let d=b.dataset.dir;b.addEventListener('pointerdown',e=>{e.preventDefault();held[d]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>held[d]=false))});
+document.addEventListener('keydown',e=>{let k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'};if(k[e.key]){held[k[e.key]]=true;e.preventDefault()}if(e.key===' '){action();e.preventDefault()}});
+document.addEventListener('keyup',e=>{let k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'};if(k[e.key])held[k[e.key]]=false});
+makeGuards();draw();
+})();
+</script>
+<script>
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{}));
+}
+</script>
+</body></html>
